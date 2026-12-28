@@ -1,38 +1,53 @@
 # sli-proxy
 
-A small HTTP/HTTPS proxy that resolves hostnames over DNS over HTTPS (DoH, RFC 8484) and fragments the TLS `ClientHello`, for networks that filter by DNS or by the server name (SNI) in TLS handshakes.
+A small HTTP/HTTPS proxy that resolves hostnames over DNS over HTTPS (DoH) and fragments the TLS `ClientHello`.
 
-It ships as static binaries for Linux (`x86_64`, `aarch64`) and macOS (`aarch64`), plus a multi-arch `scratch`-based Docker image (~5 MB). It has no OpenSSL dependency, does not decrypt traffic, and needs no custom CA certificate.
+## Why
+
+Some networks filter connections by DNS lookup or by the server name (SNI), which is sent in plain text in the TLS handshake.
+
+sli-proxy gets past filters like these without a VPN or a custom CA certificate, and it never decrypts your HTTPS traffic. Fragmentation only works against filters that do not reassemble the handshake, so results depend on the network.
+
+## How it works
+
+```mermaid
+flowchart LR
+    client["Client<br/>browser, curl, container"]
+    proxy["sli-proxy"]
+    doh["DoH server<br/>1.1.1.1 by default"]
+    https["HTTPS server"]
+    http["HTTP server"]
+
+    client -- "CONNECT or http:// request" --> proxy
+    proxy <-- "DNS lookup over HTTPS" --> doh
+    proxy -- "Fragmented ClientHello, then unchanged TLS" --> https
+    proxy -- "Plain HTTP (unencrypted)" --> http
+```
+
+## Features
+
+- **Encrypted DNS:** resolves destination hostnames only through DoH, never through the system resolver, and caches answers by TTL.
+- **ClientHello fragmentation:** splits the handshake in the middle of the SNI hostname, as two TLS records (`record`, the default) or two TCP writes (`tcp`). `none` turns it off.
+- **Plain HTTP forwarding:** also proxies `http://` requests. Only their DNS lookup is protected.
+- **Small footprint:** ships as static binaries for Linux (`x86_64`, `aarch64`), a macOS binary (`aarch64`), and a multi-arch `scratch`-based image. (Docker image is ~5 MB)
 
 ## Installation
 
-### Prebuilt binaries
-
-Download a binary from [Releases](https://github.com/mokyabun/sli-proxy/releases):
-
-- `sli-proxy-x86_64-linux-musl`
-- `sli-proxy-aarch64-linux-musl`
-- `sli-proxy-aarch64-apple-darwin`
-
-```sh
-chmod +x sli-proxy-*
-./sli-proxy-* --listen 127.0.0.1:8118
-```
-
-### Docker / Docker Compose
-
-Multi-arch images (`linux/amd64`, `linux/arm64`) are published to GitHub Container Registry. The container runs as non-root (`65532:65532`) and listens on `0.0.0.0:8118` by default.
+### Docker
 
 ```sh
 docker run -d --name sli-proxy -p 127.0.0.1:8118:8118 ghcr.io/mokyabun/sli-proxy:release
 ```
 
-With Docker Compose (see [`compose.example.yml`](compose.example.yml)), other services can reach the proxy by service name without publishing a port:
+### Docker Compose
+
+Other services reach the proxy by its service name, so no port needs to be published. See [`compose.example.yml`](compose.example.yml) for a version with explicit settings.
 
 ```yaml
 services:
   sli-proxy:
     image: ghcr.io/mokyabun/sli-proxy:release
+    container_name: sli-proxy
     restart: unless-stopped
 
   app:
@@ -47,54 +62,54 @@ services:
 
 The application must support these variables. Some programs read only the lowercase `http_proxy` and `https_proxy`.
 
-### From source
+### Prebuilt binaries
 
-Requires a recent stable Rust toolchain (see [`rust-toolchain.toml`](rust-toolchain.toml)).
+Download the binary for your platform and `SHA256SUMS` from [Releases](https://github.com/mokyabun/sli-proxy/releases).
+
+| Platform              | File                             |
+| --------------------- | -------------------------------- |
+| Linux `x86_64`        | `sli-proxy-x86_64-linux-musl`    |
+| Linux `aarch64`       | `sli-proxy-aarch64-linux-musl`   |
+| macOS (Apple silicon) | `sli-proxy-aarch64-apple-darwin` |
 
 ```sh
-cargo run --release
+shasum -a 256 --ignore-missing -c SHA256SUMS
+chmod +x <file>
+./<file>
 ```
 
-`cargo build --release` writes the binary to `target/release/sli-proxy`.
+### From source
 
-## Quick start
-
-Send requests through the proxy:
+Requires Rust; the toolchain version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
 
 ```sh
-curl -x http://127.0.0.1:8118 -I https://example.com   # CONNECT tunnel
+cargo build --release
+./target/release/sli-proxy
+```
+
+## Usage
+
+The proxy listens on `127.0.0.1:8118` by default and logs `proxy started` when it is ready.
+
+```sh
+docker logs sli-proxy      # Docker; the binary logs to stderr
+```
+
+Send requests through it:
+
+```sh
+curl -x http://127.0.0.1:8118 -I https://example.com   # HTTPS through a CONNECT tunnel
 curl -x http://127.0.0.1:8118 -I http://example.com    # plain HTTP
 ```
 
-## How it works
-
-- **HTTPS:** clients open a `CONNECT` tunnel. The proxy splits the first `ClientHello` in the middle of the SNI hostname and relays everything after it unchanged.
-- **Split modes:** `record`, the default and recommended mode, sends two valid TLS records. `tcp` sends the original bytes in two TCP writes and may be rejected by some servers or network paths. `none` turns splitting off.
-- **Plain HTTP:** absolute `http://` requests are rewritten to origin form, stripped of hop-by-hop headers, and sent with `Connection: close`. This traffic stays unencrypted, and only the DNS lookup is protected.
-- **DNS:** destination hostnames are resolved only through DoH, never the system resolver. Answers are cached by TTL, clamped to between 30 seconds and 1 hour.
-- **DoH server address:** the default endpoint is an IP address, so it needs no lookup. If `--doh-url` contains a hostname, set `--doh-ip` as well. Otherwise the system resolver looks up that one hostname at startup.
-
-Fragmentation works only against filters that do not reassemble the handshake, so results depend on the network.
-
-## Configuration
-
-Command-line flags take precedence over environment variables.
-
-| Flag | Environment variable | Default | Description |
-| --- | --- | --- | --- |
-| `--listen` | `SLI_LISTEN` | `127.0.0.1:8118` | IP address and port to listen on |
-| `--doh-url` | `SLI_DOH_URL` | `https://1.1.1.1/dns-query` | DoH endpoint, must be `https` |
-| `--doh-ip` | `SLI_DOH_IP` | none | IP address to use for a DoH endpoint given by hostname |
-| `--split-mode` | `SLI_SPLIT_MODE` | `record` | `record`, `tcp` or `none` |
-| `--split-pos` | `SLI_SPLIT_POS` | middle of the SNI | Split offset in bytes, from the start of the TLS record payload (`record`) or of the raw `ClientHello` (`tcp`) |
-| `--split-delay-ms` | `SLI_SPLIT_DELAY_MS` | `0` | Delay between the two fragments, in milliseconds |
-| `--connect-timeout-ms` | `SLI_CONNECT_TIMEOUT_MS` | `10000` | Connect timeout for each upstream address, in milliseconds |
-| `--ip-preference` | `SLI_IP_PREFERENCE` | `ipv4-first` | `ipv4-first`, `ipv6-first` or `ipv4-only` |
-| `--log-level` | `SLI_LOG_LEVEL` | `info` | `off`, `error`, `warn`, `info`, `debug` or `trace` |
-
 ## Security
 
-There is no proxy authentication: anyone who can reach the port can use the proxy, including to reach hosts on its internal network. Bind it to localhost or a private Docker or WireGuard network, and never expose it to the public internet.
+There is no proxy authentication. Anyone who can reach the port can use the proxy, including to reach hosts on its internal network. Bind it to localhost or a private Docker or WireGuard network, and never expose it to the public internet.
+
+## Documentation
+
+- [Configuration](docs/configuration.md): command-line flags, environment variables, split modes and DNS behavior.
+- [Development](docs/development.md): how to run the CI checks and build the image locally.
 
 ## License
 
