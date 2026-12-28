@@ -1,0 +1,13 @@
+target/
+plans/
+.git/
+.github/
+.gitignore
+.dockerignore
+Dockerfile
+*.md
+.env
+.DS_Store
+.idea/
+.vscode/
+*.swp

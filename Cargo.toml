@@ -1,0 +1,28 @@
+[package]
+name = "sli-proxy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Lightweight HTTP proxy with DNS over HTTPS and TLS ClientHello fragmentation"
+license = "MIT"
+repository = "https://github.com/mokyabun/sli-proxy"
+
+[dependencies]
+async-trait = "0.1"
+bytes = "1.12"
+clap = { version = "4.6", features = ["derive", "env"] }
+# 0.13 dropped bundled webpki-roots and requires aws-lc-rs, which complicates static/Alpine builds.
+reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls"] }
+thiserror = "2.0"
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tokio = { version = "1.55", features = ["test-util"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

@@ -1,0 +1,18 @@
+services:
+  sli-proxy:
+    image: ghcr.io/mokyabun/sli-proxy:release # or a pinned vX.Y.Z
+    container_name: sli-proxy
+    environment:
+      SLI_LISTEN: 0.0.0.0:8118
+      SLI_DOH_URL: https://1.1.1.1/dns-query
+      SLI_SPLIT_MODE: record
+    restart: unless-stopped
+
+  app:
+    image: <your-image>
+    environment:
+      HTTP_PROXY: http://sli-proxy:8118
+      HTTPS_PROXY: http://sli-proxy:8118
+      NO_PROXY: localhost,127.0.0.1
+    depends_on:
+      - sli-proxy
